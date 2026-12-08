@@ -8,6 +8,7 @@ from typing import Optional
 
 from pydantic import BaseModel
 
+from thalimage.services.collection_service import member_sql, members_sql
 from thalimage.services.elo_ranking import EloCut, in_cut_sql, ranked_sql
 from thalimage.services.image_service import (
     ImageSummary,
@@ -26,7 +27,6 @@ def get_pair(
     conn: sqlite3.Connection,
     collection_id: int,
     *,
-    source_id: Optional[int] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
     aspect_ratio_filter: Optional[str] = None,
@@ -37,32 +37,21 @@ def get_pair(
 ) -> tuple[ImageSummary, ImageSummary]:
     """Select two images from a collection for comparison.
 
-    For source_preset collections pass source_id; for manual collections leave it None.
-    The pool is the live, unarchived images that pass the given filters,
-    the ELO cut among them, less the `exclude`d images unless that leaves
-    fewer than two. The first image is drawn from the pool's least-matched
-    images; the second by closeness in score to it (see `_opponent_weight`).
+    The pool is the collection's live, unarchived members that pass the given
+    filters, the ELO cut among them, less the `exclude`d images unless that
+    leaves fewer than two. The first image is drawn from the pool's
+    least-matched images; the second by closeness in score to it (see
+    `_opponent_weight`).
     """
-    select = (
+    q = (
         "SELECT i.content_hash, COALESCE(e.matches, 0) AS matches,"
         f" COALESCE(e.score, {START_SCORE}) AS score"
         " FROM images i LEFT JOIN elo_scores e"
         " ON e.content_hash = i.content_hash AND e.collection_id = ?"
         " WHERE i.deleted = 0 AND i.archived = 0"
+        f" AND i.content_hash IN ({members_sql('?')})"
     )
-    params: list[object] = [collection_id]
-    if source_id is not None:
-        q = select + (
-            " AND i.content_hash IN"
-            " (SELECT content_hash FROM image_locations WHERE source_id = ?)"
-        )
-        params.append(source_id)
-    else:
-        q = select + (
-            " AND i.content_hash IN"
-            " (SELECT content_hash FROM collection_images WHERE collection_id = ?)"
-        )
-        params.append(collection_id)
+    params: list[object] = [collection_id, collection_id]
 
     q = append_media_filters(
         q, params,
@@ -144,13 +133,12 @@ def record_vote(
 
     conn.execute("BEGIN IMMEDIATE")
     try:
-        coll = conn.execute(
-            "SELECT type, source_id FROM collections WHERE id = ?", (collection_id,)
-        ).fetchone()
-        if coll is None:
+        if conn.execute(
+            "SELECT 1 FROM collections WHERE id = ?", (collection_id,)
+        ).fetchone() is None:
             raise CollectionNotFound(f"Collection {collection_id} not found")
         for h in (winner_hash, loser_hash):
-            if not _in_collection(conn, collection_id, coll["type"], coll["source_id"], h):
+            if not _in_collection(conn, collection_id, h):
                 raise InvalidVote(f"Image {h} is not in collection {collection_id}")
 
         winner_score = _get_score(conn, collection_id, winner_hash)
@@ -173,25 +161,15 @@ def record_vote(
 def _in_collection(
     conn: sqlite3.Connection,
     collection_id: int,
-    coll_type: str,
-    source_id: Optional[int],
     content_hash: str,
 ) -> bool:
-    """Whether a live image belongs to the collection. Source presets hold no
-    collection_images rows; their members are the source's images."""
-    if coll_type == "source_preset":
-        row = conn.execute(
-            "SELECT 1 FROM images i JOIN image_locations l ON l.content_hash = i.content_hash"
-            " WHERE i.content_hash = ? AND l.source_id = ? AND i.deleted = 0",
-            (content_hash, source_id),
-        ).fetchone()
-    else:
-        row = conn.execute(
-            "SELECT 1 FROM collection_images ci"
-            " JOIN images i ON i.content_hash = ci.content_hash"
-            " WHERE ci.collection_id = ? AND ci.content_hash = ? AND i.deleted = 0",
-            (collection_id, content_hash),
-        ).fetchone()
+    """Whether a live image belongs to the collection."""
+    row = conn.execute(
+        f"""SELECT 1 FROM images i
+            WHERE i.content_hash = ? AND i.deleted = 0
+            AND {member_sql('?', 'i.content_hash')}""",
+        (content_hash, collection_id),
+    ).fetchone()
     return row is not None
 
 

@@ -7,7 +7,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from thalimage.deps import get_db
-from thalimage.services.collection_service import resolve_scope
 from thalimage.services.elo_ranking import elo_cut
 from thalimage.services.elo_stats import EloStats, collection_stats
 from thalimage.services.elo_service import (
@@ -46,14 +45,10 @@ def get_elo_pair(
     exclude: list[str] = Query([]),
     db: sqlite3.Connection = Depends(get_db),
 ) -> EloPairResponse:
-    scope = resolve_scope(db, collection_id)
-    source_id = scope.source_id if scope is not None else None
-
     try:
         left, right = get_pair(
             db,
             collection_id,
-            source_id=source_id,
             date_from=date_from,
             date_to=date_to,
             aspect_ratio_filter=aspect_ratio_filter,

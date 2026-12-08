@@ -7,7 +7,8 @@ from typing import Optional
 
 from pydantic import BaseModel
 
-from thalimage.services.elo_ranking import member_sql, ranked_sql
+from thalimage.services.collection_service import member_sql
+from thalimage.services.elo_ranking import ranked_sql
 from thalimage.services.image_service import safe_sql
 
 
@@ -54,7 +55,7 @@ class EloStats(BaseModel):
 _COVERED = f"""covered AS (
     SELECT i.content_hash, i.filename, NOT ({safe_sql("i.")}) AS nsfw
     FROM images i JOIN collections c ON c.id = :cid
-    WHERE i.deleted = 0 AND i.archived = 0 AND {member_sql("c", "i.content_hash")})"""
+    WHERE i.deleted = 0 AND i.archived = 0 AND {member_sql("c.id", "i.content_hash")})"""
 
 # Votes between two covered images.
 _MEETINGS = """meetings AS (
