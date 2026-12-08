@@ -5,7 +5,7 @@ import sqlite3
 import pytest
 
 from tests.helpers import ensure_source, insert_image
-from thalimage.services.elo_service import get_pair, get_rankings, record_vote
+from thalimage.services.elo_service import InvalidVote, get_pair, get_rankings, record_vote
 
 
 def _seed_collection_with_images(conn: sqlite3.Connection, n: int = 5) -> tuple[int, list[str]]:
@@ -209,18 +209,29 @@ def test_get_pair_ignores_an_exclusion_that_leaves_too_few(db: sqlite3.Connectio
 
 
 def test_get_pair_source_preset(db: sqlite3.Connection) -> None:
-    """Source preset collections (no collection_images rows) work via source_id."""
-    cid, sid, hashes = _seed_source_preset(db, n=5)
-    left, right = get_pair(db, cid, source_id=sid)
+    """Source preset collections (no collection_images rows) hold their
+    source's images."""
+    cid, _, hashes = _seed_source_preset(db, n=5)
+    left, right = get_pair(db, cid)
     assert left.content_hash != right.content_hash
     assert left.content_hash in hashes
     assert right.content_hash in hashes
 
 
+def test_record_vote_in_a_source_preset_checks_its_source(db: sqlite3.Connection) -> None:
+    """A preset votes on its source's images, and refuses one from elsewhere."""
+    cid, _, hashes = _seed_source_preset(db, n=2)
+    record_vote(db, cid, winner_hash=hashes[0], loser_hash=hashes[1])
+
+    outsider = insert_image(db, "elsewhere", source_id=ensure_source(db, "/other"))
+    with pytest.raises(InvalidVote):
+        record_vote(db, cid, winner_hash=hashes[0], loser_hash=outsider)
+
+
 def test_get_pair_source_preset_requires_minimum_two(db: sqlite3.Connection) -> None:
-    cid, sid, _ = _seed_source_preset(db, n=1)
+    cid, _, _ = _seed_source_preset(db, n=1)
     with pytest.raises(ValueError, match="at least 2"):
-        get_pair(db, cid, source_id=sid)
+        get_pair(db, cid)
 
 
 def test_get_pair_date_filter_restricts_candidates(db: sqlite3.Connection) -> None:
@@ -232,12 +243,12 @@ def test_get_pair_date_filter_restricts_candidates(db: sqlite3.Connection) -> No
         "2024-06-02T00:00:00",
         "2024-12-01T00:00:00",
     ]
-    cid, sid, hashes = _seed_source_preset(db, n=5, dates=dates)
+    cid, _, hashes = _seed_source_preset(db, n=5, dates=dates)
 
     # Only the first two images fall in January
     for _ in range(20):
         left, right = get_pair(
-            db, cid, source_id=sid,
+            db, cid,
             date_from="2024-01-01", date_to="2024-01-31",
         )
         assert left.content_hash in hashes[:2]
@@ -247,10 +258,10 @@ def test_get_pair_date_filter_restricts_candidates(db: sqlite3.Connection) -> No
 def test_get_pair_date_filter_insufficient_raises(db: sqlite3.Connection) -> None:
     """Filters that leave fewer than 2 images raise ValueError."""
     dates = ["2024-01-01T00:00:00", "2024-06-01T00:00:00", "2024-12-01T00:00:00"]
-    cid, sid, _ = _seed_source_preset(db, n=3, dates=dates)
+    cid, _, _ = _seed_source_preset(db, n=3, dates=dates)
 
     with pytest.raises(ValueError, match="at least 2"):
-        get_pair(db, cid, source_id=sid, date_from="2024-01-01", date_to="2024-01-31")
+        get_pair(db, cid, date_from="2024-01-01", date_to="2024-01-31")
 
 
 def test_get_pair_excludes_nsfw_by_default(db: sqlite3.Connection) -> None:
@@ -309,9 +320,9 @@ def test_get_pair_hides_images_from_another_nsfw_collection(db: sqlite3.Connecti
 
 
 def test_get_pair_hides_an_nsfw_source_preset_s_images(db: sqlite3.Connection) -> None:
-    cid, sid, _ = _seed_source_preset(db, n=3)
+    cid, _, _ = _seed_source_preset(db, n=3)
     db.execute("UPDATE collections SET nsfw = 1 WHERE id = ?", (cid,))
     db.commit()
 
     with pytest.raises(ValueError, match="at least 2"):
-        get_pair(db, cid, source_id=sid)
+        get_pair(db, cid)

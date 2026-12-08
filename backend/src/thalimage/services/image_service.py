@@ -236,16 +236,11 @@ def safe_sql(prefix: str = "") -> str:
     `prefix` qualifies the images columns (e.g. "i.")."""
     return (
         f"{prefix}nsfw = 0"
-        # Hidden if a member of an NSFW manual/static collection...
+        # Hidden if a member of a collection marked NSFW, whether that is a
+        # source preset or a manual one (see the collection_members view).
         f" AND {prefix}content_hash NOT IN ("
-        "SELECT ci.content_hash FROM collection_images ci"
-        " JOIN collections c ON c.id = ci.collection_id WHERE c.nsfw = 1)"
-        # ...or if it lies in a source whose preset collection is NSFW
-        # (presets have no collection_images rows; they match by source).
-        f" AND {prefix}content_hash NOT IN ("
-        "SELECT l.content_hash FROM image_locations l"
-        " JOIN collections c ON c.source_id = l.source_id"
-        " WHERE c.type = 'source_preset' AND c.nsfw = 1)"
+        "SELECT m.content_hash FROM collection_members m"
+        " WHERE m.collection_id IN (SELECT id FROM collections WHERE nsfw = 1))"
     )
 
 

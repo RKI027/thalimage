@@ -6,7 +6,8 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 
-from tests.helpers import scan_source
+from tests.helpers import ensure_source, insert_image, scan_source
+from thalimage.services.collection_service import get_collection
 
 
 def _create_source(client: TestClient, image_dir: Path) -> int:
@@ -145,6 +146,70 @@ def test_source_preset_images_served_dynamically(
     resp = client.get(f"/api/v1/images?collection_id={preset_id}")
     assert resp.status_code == 200
     assert resp.json()["total_count"] == len(hashes)
+
+
+def test_collection_members_follows_the_collection_s_type(
+    db: sqlite3.Connection,
+) -> None:
+    """The shared membership view names a preset's source images and a manual
+    collection's collection_images rows. Counts, the ELO pool, votes, rankings
+    and statistics all read it. It holds one row per place, so an image with
+    two copies in a source appears twice; membership tests do not care, and
+    aggregates count DISTINCT."""
+    sid = ensure_source(db)
+    hashes = [insert_image(db, f"img{i:04d}", source_id=sid) for i in range(2)]
+    db.execute(
+        "INSERT INTO image_locations"
+        " (source_id, relative_path, content_hash, filename, file_size, file_modified)"
+        " VALUES (?, 'copy.png', ?, 'copy.png', 10, '2024-01-01T00:00:00')",
+        (sid, hashes[0]),
+    )
+    db.execute(
+        "INSERT INTO collections (name, type, source_id)"
+        " VALUES ('Preset', 'source_preset', ?)",
+        (sid,),
+    )
+    preset = db.execute("SELECT id FROM collections WHERE type = 'source_preset'").fetchone()[0]
+    db.execute("INSERT INTO collections (name) VALUES ('Manual')")
+    manual = db.execute("SELECT id FROM collections WHERE name = 'Manual'").fetchone()[0]
+    db.execute(
+        "INSERT INTO collection_images (collection_id, content_hash) VALUES (?, ?)",
+        (manual, hashes[1]),
+    )
+    db.commit()
+
+    def members(collection_id: int) -> set[str]:
+        rows = db.execute(
+            "SELECT content_hash FROM collection_members WHERE collection_id = ?",
+            (collection_id,),
+        )
+        return {row[0] for row in rows}
+
+    assert members(preset) == set(hashes)
+    assert members(manual) == {hashes[1]}
+
+
+def test_a_preset_counts_an_image_with_several_copies_once(
+    db: sqlite3.Connection,
+) -> None:
+    """Two copies of one image in a source are one member of its preset."""
+    sid = ensure_source(db)
+    hashes = [insert_image(db, f"img{i:04d}", source_id=sid) for i in range(2)]
+    db.execute(
+        "INSERT INTO image_locations"
+        " (source_id, relative_path, content_hash, filename, file_size, file_modified)"
+        " VALUES (?, 'copy.png', ?, 'copy.png', 10, '2024-01-01T00:00:00')",
+        (sid, hashes[0]),
+    )
+    db.execute(
+        "INSERT INTO collections (name, type, source_id)"
+        " VALUES ('Preset', 'source_preset', ?)",
+        (sid,),
+    )
+    db.commit()
+
+    preset = db.execute("SELECT id FROM collections WHERE type = 'source_preset'").fetchone()[0]
+    assert get_collection(db, preset).image_count == 2
 
 
 def test_get_or_create_preset_idempotent(

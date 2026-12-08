@@ -33,8 +33,9 @@ class CollectionScope(BaseModel):
 
 
 def resolve_scope(conn: sqlite3.Connection, collection_id: int) -> Optional[CollectionScope]:
-    """Translate a collection into the filter that selects its images.
-    Source presets hold no collection_images rows; they are their source.
+    """Translate a collection into the filter a listing selects its images
+    with: a source preset is its source, any other collection its
+    collection_images rows (see the `collection_members` view).
     None if the collection does not exist."""
     coll = get_collection(conn, collection_id)
     if coll is None:
@@ -44,24 +45,33 @@ def resolve_scope(conn: sqlite3.Connection, collection_id: int) -> Optional[Coll
     return CollectionScope(collection_id=collection_id)
 
 
+def members_sql(collection_id: str) -> str:
+    """SELECT content_hash of the images the collection `collection_id` names
+    holds, for a bulk `IN`. `collection_id` is a placeholder, a named
+    parameter, or a correlated id column, as the query has it."""
+    return f"SELECT content_hash FROM collection_members WHERE collection_id = {collection_id}"
+
+
+def member_sql(collection_id: str, content_hash: str) -> str:
+    """SQL condition: the image `content_hash` names is one the collection
+    `collection_id` names holds. Cheaper than `members_sql` for a check per
+    row; both read the view, so membership is written once."""
+    return f"""EXISTS (SELECT 1 FROM collection_members mb
+            WHERE mb.collection_id = {collection_id}
+            AND mb.content_hash = {content_hash})"""
+
+
 # image_count is what browsing the collection shows; archived images are
-# counted apart, and images whose files are gone not at all. Members are
-# gathered in one pass: source presets hold their source's images (once,
-# however many copies the source has), other collections their
-# collection_images rows. `{where}` filters the collections.
+# counted apart, and images whose files are gone not at all. The view has one
+# row per place, so the counts are DISTINCT over the image. `{where}` filters
+# the collections.
 _COUNT_SQL = """
-    WITH members (collection_id, content_hash) AS (
-        SELECT c.id, l.content_hash FROM collections c
-        JOIN image_locations l ON l.source_id = c.source_id
-        WHERE c.type = 'source_preset'
-        UNION
-        SELECT collection_id, content_hash FROM collection_images
-    )
     SELECT c.*,
-        COUNT(i.content_hash) - COUNT(NULLIF(i.archived, 0)) AS image_count,
-        COUNT(NULLIF(i.archived, 0)) AS archived_count
+        COUNT(DISTINCT i.content_hash)
+            - COUNT(DISTINCT CASE WHEN i.archived <> 0 THEN i.content_hash END) AS image_count,
+        COUNT(DISTINCT CASE WHEN i.archived <> 0 THEN i.content_hash END) AS archived_count
     FROM collections c
-    LEFT JOIN members m ON m.collection_id = c.id
+    LEFT JOIN collection_members m ON m.collection_id = c.id
     LEFT JOIN images i ON i.content_hash = m.content_hash AND i.deleted = 0
     {where}
     GROUP BY c.id

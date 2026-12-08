@@ -13,6 +13,13 @@ is described for users in
 - **Source presets are live views** of their source
   (`WHERE source_id = X`): nothing to sync on scan, one per source, not
   user-deletable.
+- **What a collection holds is one view** (`collection_members`): a
+  source preset holds its source's images, any other collection its
+  `collection_images` rows. Counts, the ELO pair pool, votes, rankings,
+  statistics and the NSFW filter all read it, so a change to membership
+  is one migration. The view holds one row per place: an image with
+  several copies in a source appears more than once, and only aggregate
+  queries need `DISTINCT`.
 - **Sources are scan targets.** Users manage them in Settings and browse
   them through their presets; voting, tagging and every other feature
   work on collections, never on raw sources.
