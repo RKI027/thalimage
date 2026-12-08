@@ -4,7 +4,7 @@ Self-hosted image browser and manager for AI-generated images. Privacy-first, lo
 
 ## Features
 
-- **Source folder scanning** — point at directories of images and videos; Thalimage indexes them, extracts metadata and generates thumbnails at scan time, re-reading only files that changed
+- **Source folder scanning** — point at directories of JPEG, PNG, GIF, BMP, TIFF (`.tiff`), WebP and AVIF images and MP4, MOV, WebM, AVI and MKV videos; Thalimage indexes them, extracts metadata and generates thumbnails at scan time, re-reading only files that changed
 - **AI metadata extraction** — reads generation parameters (prompt, seed, sampler, model, etc.) from PNG text chunks, EXIF, and Stable Diffusion formats via sd-parsers
 - **Content-addressed images** — identified by SHA-256 hash, so a file kept in several folders or sources is one image, listed under each
 - **Gallery** — virtual-scrolling grid for libraries of any size, with sort, date / aspect-ratio / media-type filters, and a thumbnail size slider
@@ -51,10 +51,17 @@ docker pull ghcr.io/rki027/thalimage:latest
 
 **There is no authentication of any kind.** Every endpoint is open:
 anything that can reach the port with an accepted `Host` header can add
-and delete sources, trigger scans, archive images, edit tags and delete
-collections, and `GET /api/v1/images/{hash}/file` streams originals
-straight off the filesystem. Network-level access control is the only
-control there is. Do not expose it to the internet.
+and delete sources, trigger scans, archive images, edit tags, delete
+collections, and — in a source marked writable — delete, rename and
+merge image files on disk. Marking a source writable needs only that
+its folder accepts a test write. `GET /api/v1/images/{hash}/file`
+streams originals straight off the filesystem. Network-level access
+control is the only control there is. Do not expose it to the internet.
+
+What stands between those calls and the files is the mount: image
+folders are read-only by default (see *Image folders* below), so delete,
+rename and merge are refused until a source's mount accepts writes and
+the source has been marked writable.
 
 What the app does guard against is a web page on another site, open in a
 browser on the same network, making the server write on its behalf:
@@ -294,6 +301,7 @@ In development the frontend runs separately and proxies `/api` to the backend on
 - In-app user documentation at `/docs`, written in `backend/src/thalimage/docs/*.md` and shipped with the package
 - `CLAUDE.md` — architecture, code layout and conventions for contributors
 - `docs/design.md` — design decisions the code follows, and why
+- `docs/planned.md` — the unbuilt image-analysis plan (#126, #164)
 - [GitHub issues](https://github.com/RKI027/thalimage/issues) — the backlog, grouped by `area:` label
 - `docs/review/` — full-review runs, each with a `RESOLUTION.md` ledger
 - `docs/archive/` — earlier plans, fix logs and reviews, kept for history (indexed in its `README.md`)

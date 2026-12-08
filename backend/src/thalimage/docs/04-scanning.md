@@ -16,13 +16,18 @@ indexed.
 
 ## What happens to each new or changed file
 
+A file is indexed when its name ends in `.jpg`, `.jpeg`, `.png`, `.gif`,
+`.bmp`, `.tiff`, `.webp` or `.avif` for images, or `.mp4`, `.mov`,
+`.webm`, `.avi` or `.mkv` for videos, in any case. Other files in a
+source folder are not indexed.
+
 1. **Hashing.** The file is read and its picture or video data hashed
    with SHA-256, leaving out the metadata stored beside it (EXIF, XMP,
    comments, keywords). This hash is the image's identity everywhere in
    the app, so a tool writing keywords or a rating into a file leaves it
-   the same image. JPEG, PNG, WebP, TIFF, AVIF/HEIC, MP4 and MOV files
-   are read this way; other formats (GIF, BMP, MKV, WebM, AVI) are
-   hashed whole, so for them a metadata edit makes a new image.
+   the same image. JPEG, PNG, WebP, TIFF, AVIF, MP4 and MOV files are
+   read this way; the other indexed formats (GIF, BMP, MKV, WebM, AVI)
+   are hashed whole, so for them a metadata edit makes a new image.
 2. **Metadata extraction.** Dimensions and format come from the file
    header. For AI-generated images, the generation parameters embedded
    by tools such as Automatic1111 and ComfyUI are parsed out where
