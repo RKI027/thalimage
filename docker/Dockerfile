@@ -1,5 +1,8 @@
+# The bases are pinned by tag and digest: the tag names the release, the
+# digest the exact bytes. Dependabot bumps both (.github/dependabot.yml).
+
 # Stage 1: build the SPA bundle
-FROM node:24-slim AS frontend-build
+FROM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS frontend-build
 
 # Installs the pnpm version pinned by packageManager in package.json.
 RUN corepack enable pnpm
@@ -15,8 +18,14 @@ ENV THALIMAGE_COMMIT=$THALIMAGE_COMMIT
 RUN pnpm build
 
 
-# Stage 2: runtime
-FROM python:3.14-slim AS runtime
+# Stage 2: the uv binary. Its own stage rather than COPY --from=<image>:
+# Dependabot only reads FROM lines, so a stage is what keeps the pin
+# updated.
+FROM ghcr.io/astral-sh/uv:0.12.22@sha256:f513a91fc62fe7c17567eee97230dd198e43edb8a9fbecca843714a4358fe1bc AS uv
+
+
+# Stage 3: runtime
+FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS runtime
 
 # ffmpeg/ffprobe back video thumbnails and probing (core/video.py);
 # gosu drops privileges in the entrypoint.
@@ -25,7 +34,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && command -v groupadd && command -v useradd
 
-COPY --from=ghcr.io/astral-sh/uv:0.12.22 /uv /usr/local/bin/uv
+COPY --from=uv /uv /usr/local/bin/uv
 
 # The app finds the SPA through THALIMAGE_FRONTEND_DIR (set below), so
 # it serves the UI whether the project is installed editable (uv sync's
