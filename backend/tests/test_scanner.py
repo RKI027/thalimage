@@ -20,11 +20,28 @@ def test_image_extensions_include_common_formats() -> None:
     assert ".webp" in IMAGE_EXTENSIONS
 
 
+def test_image_extensions_include_the_other_names_of_supported_formats() -> None:
+    assert ".tif" in IMAGE_EXTENSIONS
+    assert ".jpe" in IMAGE_EXTENSIONS
+    assert ".jfif" in IMAGE_EXTENSIONS
+
+
 def test_supported_extensions_include_video() -> None:
     assert ".mp4" in SUPPORTED_EXTENSIONS
     assert ".mov" in SUPPORTED_EXTENSIONS
     assert ".webm" in SUPPORTED_EXTENSIONS
     assert ".avi" in SUPPORTED_EXTENSIONS
+    assert ".m4v" in SUPPORTED_EXTENSIONS
+
+
+def test_scan_indexes_the_other_names_of_supported_formats(image_dir: Path) -> None:
+    for name in ("d.tif", "e.jpe", "f.jfif", "clip.m4v"):
+        (image_dir / name).write_bytes(b"x")
+
+    listing = scan_directory(image_dir, recursive=True)
+
+    assert {"d.tif", "e.jpe", "f.jfif", "clip.m4v"} <= {p.name for p in listing.files}
+    assert {"d.tif", "e.jpe", "f.jfif", "clip.m4v"}.isdisjoint(p.name for p in listing.others)
 
 
 def test_scan_finds_images_recursively(image_dir: Path) -> None:

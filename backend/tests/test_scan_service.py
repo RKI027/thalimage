@@ -208,6 +208,47 @@ def test_video_is_indexed_with_a_thumbnail(tmp_path: Path, sample_mp4: Path) -> 
     conn.close()
 
 
+@pytest.mark.parametrize(
+    ("name", "fmt"),
+    [("red.tif", "TIFF"), ("green.jpe", "JPEG"), ("blue.jfif", "JPEG")],
+)
+def test_scan_indexes_the_other_names_of_supported_images(
+    tmp_path: Path, name: str, fmt: str
+) -> None:
+    """A TIFF or JPEG is the same image whatever its name; the scan indexes
+    the short and alternate extensions too, and their sidecars attach."""
+    conn, img_dir, source_id, thumbs = _scan_setup(tmp_path)
+    Image.new("RGB", (100, 80), "red").save(img_dir / name, format=fmt)
+    sidecar_path = f"{Path(name).stem}.txt"
+    (img_dir / sidecar_path).write_text("steps: 20")
+
+    result = run_scan(conn, source_id, thumbs)
+
+    assert (result.added, result.errors) == (1, 0)
+    row = conn.execute("SELECT * FROM images").fetchone()
+    assert (row["filename"], row["format"]) == (name, fmt)
+    assert (thumbs / row["content_hash"][:2] / f"{row['content_hash']}.webp").exists()
+    sidecar = conn.execute(
+        "SELECT orphan FROM sidecars WHERE relative_path = ?", (sidecar_path,)
+    ).fetchone()
+    assert sidecar["orphan"] == 0
+    conn.close()
+
+
+@requires_ffmpeg
+def test_video_with_the_m4v_extension_is_indexed(tmp_path: Path, sample_mp4: Path) -> None:
+    conn, img_dir, source_id, thumbs = _scan_setup(tmp_path)
+    sample_mp4.rename(img_dir / "clip.m4v")
+
+    result = run_scan(conn, source_id, thumbs)
+
+    assert (result.added, result.errors) == (1, 0)
+    row = conn.execute("SELECT * FROM images").fetchone()
+    assert (row["format"], row["width"], row["height"]) == ("M4V", 64, 48)
+    assert (thumbs / row["content_hash"][:2] / f"{row['content_hash']}.webp").exists()
+    conn.close()
+
+
 def test_video_without_ffmpeg_is_skipped_as_an_error(tmp_path: Path, monkeypatch) -> None:
     conn, img_dir, source_id, thumbs = _scan_setup(tmp_path)
     (img_dir / "clip.mp4").write_bytes(b"whatever")

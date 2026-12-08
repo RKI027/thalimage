@@ -4,7 +4,7 @@ Self-hosted image browser and manager for AI-generated images. Privacy-first, lo
 
 ## Features
 
-- **Source folder scanning** — point at directories of JPEG, PNG, GIF, BMP, TIFF (`.tiff`), WebP and AVIF images and MP4, MOV, WebM, AVI and MKV videos; Thalimage indexes them, extracts metadata and generates thumbnails at scan time, re-reading only files that changed
+- **Source folder scanning** — point at directories of JPEG, PNG, GIF, BMP, TIFF (`.tif` or `.tiff`), WebP and AVIF images and MP4 (`.mp4` or `.m4v`), MOV, WebM, AVI and MKV videos; Thalimage indexes them, extracts metadata and generates thumbnails at scan time, re-reading only files that changed
 - **AI metadata extraction** — reads generation parameters (prompt, seed, sampler, model, etc.) from PNG text chunks, EXIF, and Stable Diffusion formats via sd-parsers
 - **Content-addressed images** — identified by SHA-256 hash, so a file kept in several folders or sources is one image, listed under each
 - **Gallery** — virtual-scrolling grid for libraries of any size, with sort, date / aspect-ratio / media-type filters, and a thumbnail size slider
