@@ -15,6 +15,15 @@ from thalimage.core.video import ffmpeg_available
 requires_ffmpeg = pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg not available")
 
 
+def oriented_jpeg(path: Path, *, orientation: int, size: tuple[int, int] = (40, 20)) -> None:
+    """Write a JPEG whose EXIF Orientation tag says how to display it."""
+    from PIL import Image
+
+    exif = Image.Exif()
+    exif[0x0112] = orientation
+    Image.new("RGB", size, "red").save(path, format="JPEG", exif=exif)
+
+
 def scan_source(client: TestClient, folder: Path) -> tuple[int, list[str]]:
     """Register `folder` as a source, scan it to the end, and return the
     source id with its image hashes in the default (name) order."""

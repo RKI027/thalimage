@@ -193,7 +193,16 @@ def run_scan(
                     if unchanged is not None and unchanged["hash_version"] < HASH_VERSION
                     else None
                 )
-                item = _index_file(file_path, relative, stat, dirs, rekey_from)
+                item = _index_file(
+                    file_path,
+                    relative,
+                    stat,
+                    dirs,
+                    rekey_from,
+                    # A known file read again: what was rendered from the
+                    # old read (thumbnail, previews) may be stale.
+                    refresh_derived=previous is not None,
+                )
                 kept.add(relative)
                 pending.append(item)
                 result.added += 1
@@ -384,15 +393,20 @@ def _index_file(
     stat: os.stat_result,
     dirs: DerivedDirs,
     rekey_from: Optional[str] = None,
+    refresh_derived: bool = False,
 ) -> _Indexed:
     """Hash a file, read its dimensions and metadata, write its thumbnail.
     With `rekey_from`, the key its image had until now: its derived files
-    are linked to the new key first, so none is made again."""
+    are linked to the new key first, so none is made again. With
+    `refresh_derived`, what was rendered from an earlier read of a still is
+    dropped first, so the thumbnail and previews are made again."""
     birthtime = _birthtime(stat)
     h = picture_hash(file_path)
     file_hash = content_hash(file_path)
     if rekey_from is not None:
         link_derived(dirs, rekey_from, h)
+        # The linked files show the same picture: keep them.
+        refresh_derived = False
 
     meta: Optional[ImageMetadata]
     animated = False
@@ -408,6 +422,8 @@ def _index_file(
         perceptual: Optional[int] = None
     else:
         meta = extract_metadata(file_path)
+        if refresh_derived:
+            remove_derived(dirs, h)
         generate_thumbnail(file_path, dirs.thumbs, h)
         width, height = meta.file_info.width, meta.file_info.height
         aspect = meta.file_info.aspect_ratio

@@ -7,8 +7,10 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from tests.helpers import insert_image, requires_ffmpeg
+from tests.helpers import insert_image, oriented_jpeg, requires_ffmpeg
 from thalimage.core.metadata import ANIMATION_VERSION, EXTRACTOR_VERSION
+from thalimage.core.previews import preview_path
+from thalimage.core.thumbnails import thumbnail_path
 from thalimage.core.perceptual_hash import PERCEPTUAL_HASH_VERSION
 from thalimage.core.picture_hash import HASH_VERSION
 from thalimage.db.engine import connect, migrate
@@ -410,6 +412,47 @@ def test_images_from_an_older_extractor_are_read_again_once(tmp_path: Path) -> N
 
     settled = run_scan(conn, source_id, thumbs)
     assert (settled.added, settled.skipped) == (0, 1)
+    conn.close()
+
+
+def test_scan_stores_the_displayed_size_of_an_oriented_photo(tmp_path: Path) -> None:
+    conn, img_dir, source_id, thumbs = _scan_setup(tmp_path)
+    oriented_jpeg(img_dir / "phone.jpg", orientation=6)  # stored 40x20
+
+    run_scan(conn, source_id, thumbs)
+
+    row = conn.execute("SELECT * FROM images").fetchone()
+    assert (row["width"], row["height"]) == (20, 40)
+    assert row["aspect_ratio"] == pytest.approx(0.5)
+    with Image.open(thumbnail_path(thumbs, row["content_hash"])) as thumb:
+        assert (thumb.width, thumb.height) == (20, 40)
+    conn.close()
+
+
+def test_a_re_read_rebuilds_the_thumbnail_and_drops_the_previews(tmp_path: Path) -> None:
+    conn, img_dir, source_id, thumbs = _scan_setup(tmp_path)
+    previews = tmp_path / "previews"
+    previews.mkdir()
+    oriented_jpeg(img_dir / "phone.jpg", orientation=6)
+    run_scan(conn, source_id, thumbs, preview_dir=previews)
+
+    content_hash = conn.execute("SELECT content_hash FROM images").fetchone()[0]
+    thumb = thumbnail_path(thumbs, content_hash)
+    preview = preview_path(previews, content_hash, 1280)
+    preview.parent.mkdir(parents=True)
+    # What the version before the fix wrote: the stored sides, and a preview
+    # nothing would rebuild while it exists.
+    Image.new("RGB", (40, 20), "red").save(thumb, format="WEBP")
+    preview.write_bytes(b"stale")
+    conn.execute("UPDATE file_metadata SET extractor_version = 0")
+    conn.commit()
+
+    again = run_scan(conn, source_id, thumbs, preview_dir=previews)
+
+    assert (again.added, again.skipped) == (1, 0)
+    with Image.open(thumb) as rebuilt:
+        assert (rebuilt.width, rebuilt.height) == (20, 40)
+    assert not preview.exists()
     conn.close()
 
 
