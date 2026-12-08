@@ -2,16 +2,7 @@
 	import { untrack } from 'svelte';
 	import { page } from '$app/stores';
 	import { goto, beforeNavigate } from '$app/navigation';
-	import {
-		getImage,
-		getNeighbors,
-		archiveImage,
-		getSequence,
-		getImageCopies,
-		deleteImage,
-		renameImage,
-		decidePossibleEdit
-	} from '$lib/api';
+	import { getImage, archiveImage, getSequence, decidePossibleEdit } from '$lib/api';
 	import {
 		browsingContext,
 		backDestination,
@@ -21,14 +12,16 @@
 	} from '$lib/browsingContext';
 	import { settingsStore } from '$lib/stores';
 	import type {
-		ImageCopy,
 		ImageDetail,
 		ImageSummary,
 		MetadataMode,
 		OverlayMode,
 		PossibleEditDecision
 	} from '$lib/types';
-	import { copyPath, deletionFailures, hashNamed, readOnlySources } from '$lib/imageCopies';
+	import { copyPath, hashNamed } from '$lib/imageCopies';
+	import { ViewerWindow } from '$lib/viewerWindow.svelte';
+	import { FileActions } from '$lib/fileActions.svelte';
+	import { viewerIntent } from '$lib/viewerKeys';
 	import { slideshowStore } from '$lib/slideshowStore.svelte';
 	import { createSlidePreloader, neighborsToPreload } from '$lib/slidePreloader';
 	import { attachSwipe } from '$lib/swipe';
@@ -44,13 +37,6 @@
 	import PossibleEditNotice from '$lib/components/PossibleEditNotice.svelte';
 
 	let image = $state<ImageDetail | null>(null);
-	// A window of the browsing context's listing around the current image.
-	let neighbors: ImageSummary[] = $state([]);
-	let currentIndex = $state(-1);
-	// Listing position of neighbors[0], and the listing's size.
-	let windowStart = $state(0);
-	let total = $state(0);
-	const position = $derived(currentIndex >= 0 ? windowStart + currentIndex : -1);
 	// Bumped per load; a response for an earlier load is dropped, so the page
 	// never shows an image the URL has already moved past.
 	let loadSeq = 0;
@@ -67,18 +53,6 @@
 	let topBarTimer: ReturnType<typeof setTimeout> | null = null;
 	let videoLoop = $state(readStored('video:loop', false));
 
-	// The image being confirmed for deletion, pinned so navigating cannot
-	// change what gets deleted, with its copies; null when not deleting.
-	let deleting = $state<{ hash: string; copies: ImageCopy[]; message: string } | null>(null);
-	// The same for renaming the image's files to its hash.
-	let renaming = $state<{ hash: string; copies: ImageCopy[]; message: string } | null>(null);
-	const renamingReadOnly = $derived(renaming ? readOnlySources(renaming.copies) : []);
-
-	// Neighbours fetched on each side of the current image, for prev/next. A
-	// new window is fetched once navigation comes within WINDOW_EDGE of either
-	// end (unless that end is the listing's own).
-	const WINDOW = 500;
-	const WINDOW_EDGE = 50;
 	// Slides a slideshow keeps loaded ahead of and behind the one shown.
 	const PRELOAD_AHEAD = 2;
 	const PRELOAD_BEHIND = 2;
@@ -95,6 +69,14 @@
 	const backText = $derived(backLabel(ctx));
 	const browsedCollection = $derived(ctx?.type === 'collection' ? ctx.collectionId : undefined);
 	const inSlideshow = $derived(slideshowStore.status !== 'idle');
+
+	// The browsing context's listing around the current image, as prev/next walks it.
+	const viewer = new ViewerWindow(async () => {
+		await settingsStore.loaded;
+		return ctx ? contextListing(ctx, $settingsStore.show_nsfw) : null;
+	});
+	// The delete and rename confirmations, pinned to the image they were asked for.
+	const actions = new FileActions();
 
 	function showTopBar() {
 		topBarVisible = true;
@@ -117,13 +99,11 @@
 			const loaded = await getImage(hash);
 			if (seq !== loadSeq) return;
 			image = loaded;
-			const idx = neighbors.findIndex((n) => n.content_hash === hash);
-			if (idx >= 0) {
-				setIndex(idx);
+			if (viewer.show(hash)) {
 				// A slideshow walks its own listing; the window waits for it to end.
-				if (!inSlideshow && !windowCovers(idx)) refreshWindow(loaded);
+				if (!inSlideshow && !viewer.covers(viewer.currentIndex)) void refreshWindow(loaded);
 			} else if (inSlideshow) {
-				setIndex(-1);
+				viewer.currentIndex = -1;
 			} else {
 				await refreshWindow(loaded, true);
 			}
@@ -134,54 +114,14 @@
 		}
 	}
 
-	// Whether the window reaches far enough past idx on both sides (or to
-	// the listing's own ends) that no refetch is needed yet.
-	function windowCovers(idx: number): boolean {
-		const atListingStart = windowStart === 0;
-		const atListingEnd = windowStart + neighbors.length >= total;
-		return (
-			(idx >= WINDOW_EDGE || atListingStart) &&
-			(neighbors.length - 1 - idx >= WINDOW_EDGE || atListingEnd)
-		);
-	}
-
-	let windowInFlight = false;
-
-	/** Fetch the window around `around`. Runs one at a time unless forced
-	 * (the image shown is outside the current window). */
+	/** Fetch the window around `around`, and start a slideshow that was waiting
+	 * for one. */
 	async function refreshWindow(around: ImageSummary, force = false) {
-		if (!ctx) {
-			neighbors = [];
-			setIndex(-1);
-			return;
+		const shown = $page.params.hash ?? around.content_hash;
+		const applied = await viewer.refresh(around, shown, force);
+		if (applied && slideshowStore.consumePendingStart()) {
+			enterSlideshow();
 		}
-		if (windowInFlight && !force) return;
-		windowInFlight = true;
-		try {
-			await settingsStore.loaded;
-			const nb = await getNeighbors(around.content_hash, {
-				...contextListing(ctx, $settingsStore.show_nsfw),
-				window: WINDOW
-			});
-			const fetched = [...nb.before, { ...around, duplicate_group: nb.duplicate_group }, ...nb.after];
-			// Navigation may have moved on meanwhile; the window is still worth
-			// having as long as the image now shown is in it.
-			const idx = fetched.findIndex((n) => n.content_hash === $page.params.hash);
-			if (idx < 0) return;
-			neighbors = fetched;
-			windowStart = nb.position - nb.before.length;
-			total = nb.total_count;
-			setIndex(idx);
-			if (slideshowStore.consumePendingStart()) {
-				enterSlideshow();
-			}
-		} finally {
-			windowInFlight = false;
-		}
-	}
-
-	function setIndex(idx: number) {
-		currentIndex = idx;
 	}
 
 	function navigate(delta: number) {
@@ -193,21 +133,14 @@
 			else slideshowStore.advance();
 			return;
 		}
-		const newIndex = currentIndex + delta;
-		if (newIndex >= 0 && newIndex < neighbors.length) {
-			// Move now rather than when the image arrives, so a second press
-			// during a slow load steps on from here instead of repeating.
-			setIndex(newIndex);
-			const target = neighbors[newIndex];
-			if (!windowCovers(newIndex)) refreshWindow(target);
-			goto(`/image/${target.content_hash}`);
-		}
+		const target = viewer.step(delta);
+		if (target) goto(`/image/${target.content_hash}`);
 	}
 
 	// The slideshow walks the whole listing the viewer was opened from, with
 	// each image's ELO score when that listing is a collection.
 	async function enterSlideshow() {
-		if (!ctx || !image || neighbors.length === 0) return;
+		if (!ctx || !image || viewer.neighbors.length === 0) return;
 		const shown = image.content_hash;
 		await settingsStore.loaded;
 		const items = await getSequence(contextListing(ctx, $settingsStore.show_nsfw));
@@ -221,7 +154,7 @@
 	$effect(() => {
 		if (inSlideshow) return;
 		untrack(() => {
-			if (image && currentIndex < 0) refreshWindow(image, true);
+			if (image && viewer.currentIndex < 0) void refreshWindow(image, true);
 		});
 	});
 
@@ -259,7 +192,9 @@
 	// The near-duplicate group of the image shown, in a grid filtered to
 	// them; empty otherwise.
 	const reviewable = $derived(
-		groupsNearDuplicates(ctx) && currentIndex >= 0 ? groupAround(neighbors, currentIndex) : []
+		groupsNearDuplicates(ctx) && viewer.currentIndex >= 0
+			? groupAround(viewer.neighbors, viewer.currentIndex)
+			: []
 	);
 
 	function reviewGroup() {
@@ -269,52 +204,57 @@
 	function onKeydown(e: KeyboardEvent) {
 		const tag = (e.target as HTMLElement).tagName;
 		if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-		if (deleting || renaming) return;
-
-		if (e.key === 'ArrowLeft') {
-			e.preventDefault();
-			navigate(-1);
-		} else if (e.key === 'ArrowRight') {
-			e.preventDefault();
-			navigate(1);
-		} else if (e.key === 'Escape') {
-			e.preventDefault();
-			if (inSlideshow) {
-				slideshowStore.exit();
-			} else {
+		const intent = viewerIntent(e.key, {
+			inSlideshow,
+			isVideo,
+			busy: actions.busy,
+			reviewable: reviewable.length >= 2
+		});
+		if (!intent) return;
+		e.preventDefault();
+		switch (intent) {
+			case 'prev':
+				navigate(-1);
+				break;
+			case 'next':
+				navigate(1);
+				break;
+			case 'back':
 				goto(back);
-			}
-		} else if (e.key === 'i') {
-			e.preventDefault();
-			if (inSlideshow) {
-				const idx = overlayModes.indexOf(slideshowStore.overlayMode);
-				slideshowStore.setOverlayMode(overlayModes[(idx + 1) % overlayModes.length]);
-			} else {
-				const idx = metadataModes.indexOf(slideshowStore.metadataMode);
-				slideshowStore.setMetadataMode(metadataModes[(idx + 1) % metadataModes.length]);
-			}
-		} else if (e.key === ' ') {
-			e.preventDefault();
-			if (inSlideshow) {
+				break;
+			case 'exit-slideshow':
+				slideshowStore.exit();
+				break;
+			case 'toggle-info':
+				if (inSlideshow) {
+					const idx = overlayModes.indexOf(slideshowStore.overlayMode);
+					slideshowStore.setOverlayMode(overlayModes[(idx + 1) % overlayModes.length]);
+				} else {
+					const idx = metadataModes.indexOf(slideshowStore.metadataMode);
+					slideshowStore.setMetadataMode(metadataModes[(idx + 1) % metadataModes.length]);
+				}
+				break;
+			case 'toggle-play':
 				slideshowStore.togglePlay();
-			} else {
+				break;
+			case 'start-slideshow':
 				enterSlideshow();
-			}
-		} else if (e.key === 'f' && inSlideshow) {
-			e.preventDefault();
-			if (pageEl) slideshowStore.toggleFullscreen(pageEl);
-		} else if (e.key === 's' && inSlideshow) {
-			e.preventDefault();
-			slideshowStore.toggleShuffle();
-		} else if (e.key === 'e' && inSlideshow) {
-			e.preventDefault();
-			slideshowStore.toggleWeighted();
-		} else if (e.key === 'k' && isVideo) {
-			e.preventDefault();
-			toggleVideoPlayback();
-		} else if (e.key === 'r' && !inSlideshow && reviewable.length >= 2) {
-			e.preventDefault();
-			reviewGroup();
+				break;
+			case 'toggle-fullscreen':
+				if (pageEl) slideshowStore.toggleFullscreen(pageEl);
+				break;
+			case 'toggle-shuffle':
+				slideshowStore.toggleShuffle();
+				break;
+			case 'toggle-weighted':
+				slideshowStore.toggleWeighted();
+				break;
+			case 'toggle-video':
+				toggleVideoPlayback();
+				break;
+			case 'review-group':
+				reviewGroup();
+				break;
 		}
 	}
 
@@ -394,8 +334,9 @@
 			preloadNeighbors([]);
 			return;
 		}
-		const shownLoaded = shownHash !== null && shownHash === neighbors[currentIndex]?.content_hash;
-		preloadNeighbors(neighborsToPreload(neighbors, currentIndex, shownLoaded));
+		const index = viewer.currentIndex;
+		const shownLoaded = shownHash !== null && shownHash === viewer.neighbors[index]?.content_hash;
+		preloadNeighbors(neighborsToPreload(viewer.neighbors, index, shownLoaded));
 	});
 
 	// In a slideshow, keep the slides around the one shown loaded instead.
@@ -443,8 +384,8 @@
 	// Navigate away from an image the listing no longer includes, and drop
 	// the window it was part of.
 	function leaveImage() {
-		const next = neighbors[currentIndex + 1] ?? neighbors[currentIndex - 1];
-		neighbors = [];
+		const next = viewer.neighbors[viewer.currentIndex + 1] ?? viewer.neighbors[viewer.currentIndex - 1];
+		viewer.clear();
 		if (next) {
 			goto(`/image/${next.content_hash}`);
 		} else {
@@ -452,60 +393,21 @@
 		}
 	}
 
-	/** The image's copies, to confirm an action on them with. */
-	async function confirming(hash: string): Promise<{ hash: string; copies: ImageCopy[]; message: string }> {
-		try {
-			return { hash, copies: await getImageCopies(hash), message: '' };
-		} catch (e) {
-			return { hash, copies: [], message: e instanceof Error ? e.message : 'Could not list the files' };
-		}
-	}
-
 	async function askDelete() {
-		if (image) deleting = await confirming(image.content_hash);
+		if (image) await actions.askDelete(image.content_hash);
 	}
 
 	async function askRename() {
-		if (image) renaming = await confirming(image.content_hash);
+		if (image) await actions.askRename(image.content_hash);
 	}
 
 	async function confirmRename() {
-		if (!renaming) return;
-		const { hash } = renaming;
-		try {
-			const result = await renameImage(hash);
-			if (image?.content_hash === hash) image = await getImage(hash);
-			const problems = [
-				...result.failed.map((f) => `${f.relative_path} could not be renamed (${f.error})`),
-				...result.kept_sidecars.map((p) => `${p} was left in place: its new name holds a different file`)
-			];
-			if (problems.length === 0) {
-				renaming = null;
-				return;
-			}
-			renaming = { hash, copies: await getImageCopies(hash), message: problems.join('; ') };
-		} catch (e) {
-			const message = e instanceof Error ? e.message : 'Rename failed';
-			renaming = { hash, copies: renaming?.copies ?? [], message };
-		}
+		const renamed = await actions.confirmRename();
+		if (renamed && image?.content_hash === renamed) image = await getImage(renamed);
 	}
 
 	async function confirmDelete() {
-		if (!deleting) return;
-		const { hash } = deleting;
-		try {
-			const result = await deleteImage(hash);
-			const message = deletionFailures(result);
-			if (!message) {
-				deleting = null;
-				leaveImage();
-				return;
-			}
-			deleting = { hash, copies: await getImageCopies(hash), message };
-		} catch (e) {
-			const message = e instanceof Error ? e.message : 'Delete failed';
-			deleting = { hash, copies: deleting?.copies ?? [], message };
-		}
+		if (await actions.confirmDelete()) leaveImage();
 	}
 </script>
 
@@ -553,20 +455,25 @@
 				<a href={back}>{backText}</a>
 				<span class="filename" title={image.filename}>{image.filename}</span>
 				<div class="nav-buttons">
-					<button class="control" disabled={currentIndex <= 0} onclick={() => navigate(-1)}>← Prev</button>
+					<button class="control" disabled={viewer.currentIndex <= 0} onclick={() => navigate(-1)}>← Prev</button>
 					<span class="position">
-						{#if currentIndex >= 0}
-							{position + 1} / {total}
+						{#if viewer.currentIndex >= 0}
+							{viewer.position + 1} / {viewer.total}
 						{/if}
 					</span>
 					<button
 						class="control"
-						disabled={currentIndex < 0 || currentIndex >= neighbors.length - 1}
+						disabled={viewer.currentIndex < 0 || viewer.currentIndex >= viewer.neighbors.length - 1}
 						onclick={() => navigate(1)}
 					>
 						Next →
 					</button>
-					<button class="control" onclick={enterSlideshow} title="Start slideshow (Space)" disabled={neighbors.length === 0}>
+					<button
+						class="control"
+						onclick={enterSlideshow}
+						title="Start slideshow (Space)"
+						disabled={viewer.neighbors.length === 0}
+					>
 						Slideshow
 					</button>
 					{#if isVideo}
@@ -597,7 +504,7 @@
 				</div>
 				<!-- Mobile-only: counter + action buttons -->
 				<span class="mobile-counter">
-					{#if currentIndex >= 0}{position + 1} / {total}{/if}
+					{#if viewer.currentIndex >= 0}{viewer.position + 1} / {viewer.total}{/if}
 				</span>
 				<div class="mobile-actions">
 					{#if isVideo}
@@ -611,7 +518,12 @@
 							<span class="mobile-btn-label">Loop</span>
 						</button>
 					{:else}
-						<button class="mobile-btn" onclick={enterSlideshow} disabled={neighbors.length === 0} title="Start slideshow">
+						<button
+							class="mobile-btn"
+							onclick={enterSlideshow}
+							disabled={viewer.neighbors.length === 0}
+							title="Start slideshow"
+						>
 							<Icon name="play" />
 							<span class="mobile-btn-label">Slides</span>
 						</button>
@@ -690,39 +602,42 @@
 	<div class="loading">Loading…</div>
 {/if}
 
-{#if deleting}
+{#if actions.deleting}
 	<DeleteDialog
 		images={1}
-		copies={deleting.copies}
-		message={deleting.message}
+		copies={actions.deleting.copies}
+		message={actions.deleting.message}
 		onconfirm={confirmDelete}
-		oncancel={() => (deleting = null)}
+		oncancel={() => actions.cancelDelete()}
 	/>
 {/if}
 
-{#if renaming}
+{#if actions.renaming}
 	<ConfirmDialog
 		open
 		title="Rename this image's files to its hash?"
-		confirmLabel="Rename {renaming.copies.length} {renaming.copies.length === 1 ? 'file' : 'files'}"
-		canConfirm={renaming.copies.length > 0 && renamingReadOnly.length === 0}
+		confirmLabel="Rename {actions.renaming.copies.length} {actions.renaming.copies.length === 1
+			? 'file'
+			: 'files'}"
+		canConfirm={actions.renaming.copies.length > 0 && actions.renamingReadOnly.length === 0}
 		onconfirm={confirmRename}
-		oncancel={() => (renaming = null)}
+		oncancel={() => actions.cancelRename()}
 	>
-		{#if renaming.message}
-			<p class="confirm-message">{renaming.message}</p>
+		{#if actions.renaming.message}
+			<p class="confirm-message">{actions.renaming.message}</p>
 		{/if}
-		{#if renamingReadOnly.length > 0}
+		{#if actions.renamingReadOnly.length > 0}
 			<p>
 				Some copies are in sources Thalimage may not change. To rename the image's files, mark
-				{renamingReadOnly.length === 1 ? 'this source' : 'these sources'} writable in Settings first:
+				{actions.renamingReadOnly.length === 1 ? 'this source' : 'these sources'} writable in Settings
+				first:
 			</p>
 			<ul class="file-list">
-				{#each renamingReadOnly as folder (folder)}
+				{#each actions.renamingReadOnly as folder (folder)}
 					<li>{folder}</li>
 				{/each}
 			</ul>
-		{:else if renaming.copies.length > 0}
+		{:else if actions.renaming.copies.length > 0}
 			<p>
 				Each copy below takes the picture hash as its name, in the same folder and with the same
 				extension, and its sidecars follow. A copy whose folder already holds the image under that
@@ -730,10 +645,10 @@
 			</p>
 		{/if}
 		<ul class="file-list">
-			{#each renaming.copies as copy (copyPath(copy))}
+			{#each actions.renaming.copies as copy (copyPath(copy))}
 				<li>
 					{copyPath(copy)}
-					<div class="file-note">→ {hashNamed(copy, renaming.hash).relative_path}</div>
+					<div class="file-note">→ {hashNamed(copy, actions.renaming.hash).relative_path}</div>
 				</li>
 			{/each}
 		</ul>
