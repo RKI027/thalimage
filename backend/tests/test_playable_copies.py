@@ -32,6 +32,7 @@ COVER = {"codec_type": "video", "codec_name": "mjpeg", "disposition": {"attached
         (".mp4", [_video("h264", "avc1", "yuvj420p")]),
         (".mov", [_video("hevc", "hvc1", "yuv420p10le"), _audio("mp3")]),
         (".mp4", [_video("av1", "av01"), _audio("aac")]),
+        (".m4v", [_video("h264", "avc1"), _audio("aac")]),
     ],
 )
 def test_what_ios_plays_needs_no_copy(ext: str, streams: list[dict]) -> None:

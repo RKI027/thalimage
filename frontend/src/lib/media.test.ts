@@ -3,7 +3,7 @@ import { isGifFilename, isVideoFilename } from './media';
 
 describe('isVideoFilename', () => {
 	it('recognises video extensions in any case', () => {
-		for (const name of ['a.mp4', 'b.MOV', 'c.webm', 'clip.final.avi', 'd.mkv']) {
+		for (const name of ['a.mp4', 'b.MOV', 'c.webm', 'clip.final.avi', 'd.mkv', 'e.m4v', 'f.M4V']) {
 			expect(isVideoFilename(name)).toBe(true);
 		}
 	});

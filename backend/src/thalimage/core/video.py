@@ -14,7 +14,7 @@ from PIL import Image
 from thalimage.core.thumbnails import THUMB_QUALITY, THUMB_SIZE, thumbnail_path
 from thalimage.core.webp import write_webp
 
-VIDEO_EXTENSIONS: set[str] = {".mp4", ".mov", ".webm", ".avi", ".mkv"}
+VIDEO_EXTENSIONS: set[str] = {".mp4", ".m4v", ".mov", ".webm", ".avi", ".mkv"}
 
 
 def is_video(path: Path) -> bool:

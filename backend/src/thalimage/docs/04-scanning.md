@@ -16,10 +16,10 @@ indexed.
 
 ## What happens to each new or changed file
 
-A file is indexed when its name ends in `.jpg`, `.jpeg`, `.png`, `.gif`,
-`.bmp`, `.tiff`, `.webp` or `.avif` for images, or `.mp4`, `.mov`,
-`.webm`, `.avi` or `.mkv` for videos, in any case. Other files in a
-source folder are not indexed.
+A file is indexed when its name ends in `.jpg`, `.jpeg`, `.jpe`, `.jfif`,
+`.png`, `.gif`, `.bmp`, `.tif`, `.tiff`, `.webp` or `.avif` for images,
+or `.mp4`, `.m4v`, `.mov`, `.webm`, `.avi` or `.mkv` for videos, in any
+case. Other files in a source folder are not indexed.
 
 1. **Hashing.** The file is read and its picture or video data hashed
    with SHA-256, leaving out the metadata stored beside it (EXIF, XMP,
