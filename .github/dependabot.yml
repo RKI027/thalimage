@@ -1,14 +1,42 @@
-# Keeps the workflows' commit-pinned actions current; the version comment
-# beside each pin is what Dependabot reads and rewrites.
+# Keeps the workflows' commit-pinned actions, the backend's uv.lock, the
+# frontend's pnpm-lock.yaml and the Dockerfile's base images current. For
+# the action pins, the version comment beside each pin is what Dependabot
+# reads and rewrites; the Dockerfile pins carry a tag and a digest, and it
+# bumps both.
+#
+# Every ecosystem runs on the 1st and 15th (roughly every two weeks) and
+# holds back version updates until a release is a week old, giving a
+# compromised release time to be caught; security updates are not delayed.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      # The 1st and 15th: roughly every two weeks
       interval: cron
       cronjob: "0 6 1,15 * *"
-    # Holds back version updates until a release is a week old, giving a
-    # compromised release time to be caught; security updates are not delayed
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: uv
+    directory: /backend
+    schedule:
+      interval: cron
+      cronjob: "0 6 1,15 * *"
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: cron
+      cronjob: "0 6 1,15 * *"
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: docker
+    directory: /docker
+    schedule:
+      interval: cron
+      cronjob: "0 6 1,15 * *"
     cooldown:
       default-days: 7
