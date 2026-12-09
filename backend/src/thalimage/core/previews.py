@@ -11,6 +11,7 @@ from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
+from thalimage.core.orientation import upright
 from thalimage.core.webp import write_webp
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,7 @@ def generate_preview(
     try:
         with Image.open(image_path) as opened:
             opened.load()
-            img = opened.copy()
+            img = upright(opened.copy())
     except (UnidentifiedImageError, OSError) as exc:
         # The caller answers "no preview for this file type", so the reason
         # itself — a file the app may not read, a format Pillow cannot open

@@ -12,6 +12,8 @@ from PIL import Image, ImageFile, IptcImagePlugin
 from pydantic import BaseModel
 from sd_parsers import ParserManager  # type: ignore[import-untyped]
 
+from thalimage.core.orientation import display_size
+
 
 class ImageFileInfo(BaseModel):
     filename: str
@@ -50,7 +52,8 @@ _parser_manager = ParserManager()
 # scan re-reads files whose metadata row has an older version.
 # 1: AI parameters read from sd-parsers' actual PromptInfo attributes.
 # 2: keywords and star rating.
-EXTRACTOR_VERSION = 2
+# 3: width and height follow the EXIF Orientation tag.
+EXTRACTOR_VERSION = 3
 
 # Bump when animation detection changes in a way existing rows should pick
 # up: a scan re-reads images whose animation_version is older. 1: GIFs only;
@@ -79,13 +82,14 @@ def extract_metadata(image_path: Path) -> ImageMetadata:
 def _extract_file_info(image_path: Path) -> ImageFileInfo:
     stat = image_path.stat()
     with Image.open(image_path) as img:
+        width, height = display_size(img)
         return ImageFileInfo(
             filename=image_path.name,
             file_size=stat.st_size,
             format=img.format or "UNKNOWN",
-            width=img.width,
-            height=img.height,
-            aspect_ratio=img.width / img.height if img.height > 0 else 1.0,
+            width=width,
+            height=height,
+            aspect_ratio=width / height if height > 0 else 1.0,
             modified=stat.st_mtime,
             created=getattr(stat, "st_birthtime", None),
             animated=bool(getattr(img, "is_animated", False)),

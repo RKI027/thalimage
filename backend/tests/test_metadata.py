@@ -2,9 +2,11 @@
 
 from pathlib import Path
 
+import pytest
 from PIL import Image
 from pydantic import BaseModel
 
+from tests.helpers import oriented_jpeg
 from thalimage.core.metadata import extract_metadata, ImageFileInfo
 
 
@@ -258,6 +260,16 @@ def test_windows_exif_rating_when_there_is_no_xmp(tmp_path: Path) -> None:
     Image.new("RGB", (8, 8)).save(path, format="JPEG", exif=exif)
 
     assert extract_metadata(path).rating == 4
+
+
+def test_the_stored_size_is_the_displayed_size_of_an_oriented_photo(tmp_path: Path) -> None:
+    path = tmp_path / "phone.jpg"
+    oriented_jpeg(path, orientation=6)  # stored 40x20, displayed 20x40
+
+    info = extract_metadata(path).file_info
+
+    assert (info.width, info.height) == (20, 40)
+    assert info.aspect_ratio == pytest.approx(0.5)
 
 
 def test_xmp_with_entity_declarations_is_refused(tmp_path: Path) -> None:

@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from tests.helpers import oriented_jpeg
 from thalimage.core.previews import (
     PREVIEW_SIZES,
     generate_preview,
@@ -39,6 +40,16 @@ def test_generate_preview_caps_the_long_edge(tmp_path: Path) -> None:
         assert preview.format == "WEBP"
         assert max(preview.width, preview.height) == 1280
         assert preview.height == 640
+
+
+def test_generate_preview_follows_the_exif_orientation(tmp_path: Path) -> None:
+    src = tmp_path / "phone.jpg"
+    oriented_jpeg(src, orientation=6)  # stored 40x20, displayed 20x40
+
+    path = generate_preview(src, tmp_path / "previews", "turned", 1920)
+
+    with Image.open(path) as preview:
+        assert (preview.width, preview.height) == (20, 40)
 
 
 def test_generate_preview_never_upscales(tmp_path: Path) -> None:

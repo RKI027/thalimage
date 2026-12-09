@@ -4,6 +4,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from tests.helpers import oriented_jpeg
 from thalimage.core.thumbnails import generate_thumbnail, thumbnail_path
 
 
@@ -46,6 +47,16 @@ def test_generate_thumbnail_preserves_aspect_ratio(tmp_path: Path) -> None:
     with Image.open(path) as thumb:
         ratio = thumb.width / thumb.height
         assert abs(ratio - 2.0) < 0.1
+
+
+def test_generate_thumbnail_follows_the_exif_orientation(tmp_path: Path) -> None:
+    src = tmp_path / "phone.jpg"
+    oriented_jpeg(src, orientation=6)  # stored 40x20, displayed 20x40
+
+    path = generate_thumbnail(src, tmp_path / "thumbs", "turned")
+
+    with Image.open(path) as thumb:
+        assert (thumb.width, thumb.height) == (20, 40)
 
 
 def test_generate_thumbnail_skips_existing(sample_png: Path, tmp_path: Path) -> None:

@@ -4,6 +4,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from thalimage.core.orientation import upright
 from thalimage.core.webp import write_webp
 
 THUMB_SIZE = 400
@@ -33,5 +34,5 @@ def generate_thumbnail(
 
     with Image.open(image_path) as img:
         img.load()
-        return write_webp(img, dest, max_size=max_size, quality=quality)
+        return write_webp(upright(img), dest, max_size=max_size, quality=quality)
 
