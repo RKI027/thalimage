@@ -20,10 +20,11 @@ _KEYED = (
 
 def rekey_image(conn: sqlite3.Connection, old: str, new: str) -> None:
     """Give the image keyed `old` the key `new`, with its tags, collection
-    memberships, votes, scores, locations and file versions' metadata. If an
-    image is keyed `new` already, the two merge: tags, memberships and file
-    versions combine, votes between them are dropped, and the collections
-    whose votes moved are replayed.
+    memberships, votes, scores, locations and file versions' metadata, and
+    the possible edits naming it as either picture. If an image is keyed
+    `new` already, the two merge: tags, memberships and file versions
+    combine, votes between them are dropped, and the collections whose
+    votes moved are replayed.
 
     Does nothing if no image is keyed `old`. Runs inside the caller's
     transaction; does not commit.
@@ -44,6 +45,12 @@ def rekey_image(conn: sqlite3.Connection, old: str, new: str) -> None:
     for table, column in _KEYED:
         conn.execute(f"UPDATE OR IGNORE {table} SET {column} = ? WHERE {column} = ?", (new, old))
         conn.execute(f"DELETE FROM {table} WHERE {column} = ?", (old,))
+    # A possible edit names both of its pictures by key: the same picture
+    # under its new key is the same question, on either side of the pair.
+    conn.execute("UPDATE OR IGNORE picture_edits SET old_hash = ? WHERE old_hash = ?", (new, old))
+    conn.execute("DELETE FROM picture_edits WHERE old_hash = ?", (old,))
+    conn.execute("UPDATE OR IGNORE picture_edits SET new_hash = ? WHERE new_hash = ?", (new, old))
+    conn.execute("DELETE FROM picture_edits WHERE new_hash = ?", (old,))
     voted_in = [
         r[0]
         for r in conn.execute(
