@@ -4,10 +4,12 @@
 # Stage 1: build the SPA bundle
 FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS frontend-build
 
-# Installs the pnpm version pinned by packageManager in package.json.
-RUN corepack enable pnpm
 WORKDIR /app/frontend
-COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
+# Installs the pnpm version pinned by packageManager in package.json. Node
+# bundles no corepack, so npm installs it at that version.
+COPY frontend/package.json ./
+RUN npm install -g "$(npm pkg get packageManager | tr -d '"')"
+COPY frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
 # Stamped into the bundle by buildCommit() in vite.config.ts, so a stale
