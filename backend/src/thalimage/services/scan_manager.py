@@ -60,9 +60,11 @@ class ScanManager:
         p = self._progress.get(source_id)
         if p is None:
             return
-        for key, value in kwargs.items():
-            if hasattr(p, key):
-                setattr(p, key, value)
+        changes = {key: value for key, value in kwargs.items() if hasattr(p, key)}
+        # Replace rather than mutate: an SSE reader sends the object it has,
+        # and must not find it changed (or already complete) when it decides
+        # whether there is a newer state to send.
+        self._progress[source_id] = p.model_copy(update=changes)
         self._notify(source_id)
 
     def _notify(self, source_id: int) -> None:
@@ -84,6 +86,8 @@ class ScanManager:
         self.update(source_id, phase="error", message=message)
 
     def get_progress(self, source_id: int) -> Optional[ScanProgress]:
+        """The state as it is now. Every update replaces it, so the object
+        returned here does not change afterwards."""
         return self._progress.get(source_id)
 
     async def wait_for_update(self, source_id: int, timeout: float = 5.0) -> Optional[ScanProgress]:
