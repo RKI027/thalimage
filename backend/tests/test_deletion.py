@@ -8,7 +8,8 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 
-from tests.helpers import scan_source
+from tests.helpers import derived_files, scan_source
+from thalimage.core.derived_files import DerivedDirs
 
 
 def _preset_id(client: TestClient, source_id: int) -> int:
@@ -126,6 +127,32 @@ def test_delete_source_removes_its_data_and_nothing_else(
     assert _count(db, "SELECT COUNT(*) FROM image_tags WHERE image_hash = ?", b[0]) == 1
     assert _count(db, "SELECT COUNT(*) FROM tags WHERE id = ?", tag) == 1
     assert _count(db, "SELECT COUNT(*) FROM collections WHERE id IN (?, ?)", manual, preset_b) == 2
+
+
+def test_removing_a_sources_data_removes_its_cached_files(
+    client: TestClient, image_dir: Path, derived_dirs: DerivedDirs
+) -> None:
+    src, hashes = scan_source(client, image_dir)
+    for key in hashes:
+        assert client.get(f"/api/v1/images/{key}/preview").status_code == 200
+    assert all(derived_files(derived_dirs, key) for key in hashes)
+
+    assert client.delete(f"/api/v1/sources/{src}", params={"keep_data": False}).status_code == 204
+
+    for key in hashes:
+        assert derived_files(derived_dirs, key) == []
+
+
+def test_removing_a_source_with_its_data_kept_caches_its_files(
+    client: TestClient, image_dir: Path, derived_dirs: DerivedDirs
+) -> None:
+    src, hashes = scan_source(client, image_dir)
+    for key in hashes:
+        assert client.get(f"/api/v1/images/{key}/preview").status_code == 200
+
+    assert client.delete(f"/api/v1/sources/{src}", params={"keep_data": True}).status_code == 204
+
+    assert all(derived_files(derived_dirs, key) for key in hashes)
 
 
 def _listed(client: TestClient, **params: object) -> list[str]:

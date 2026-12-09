@@ -10,6 +10,7 @@ from PIL import Image
 
 from thalimage.app import create_app
 from thalimage.config import get_settings
+from thalimage.core.derived_files import DerivedDirs
 from thalimage.deps import (
     get_backup_scheduler,
     get_db,
@@ -46,12 +47,18 @@ def db(tmp_path: Path):
 
 
 @pytest.fixture
-def client(db: sqlite3.Connection, tmp_path: Path):
-    """FastAPI test client with overridden DB and thumb dir."""
-    thumb_dir = tmp_path / "thumbs"
-    thumb_dir.mkdir()
-    preview_dir = tmp_path / "previews"
-    preview_dir.mkdir()
+def derived_dirs(tmp_path: Path) -> DerivedDirs:
+    """Where the app derives files, as the `client` fixture hands it."""
+    return DerivedDirs(
+        thumbs=tmp_path / "thumbs", previews=tmp_path / "previews", videos=tmp_path / "videos"
+    )
+
+
+@pytest.fixture
+def client(db: sqlite3.Connection, tmp_path: Path, derived_dirs: DerivedDirs):
+    """FastAPI test client with overridden DB and cache folders."""
+    derived_dirs.thumbs.mkdir()
+    derived_dirs.previews.mkdir()
 
     scan_manager = ScanManager()
     backup_scheduler = BackupScheduler(tmp_path / "test.db", tmp_path / "db_backups")
@@ -63,9 +70,9 @@ def client(db: sqlite3.Connection, tmp_path: Path):
         yield from open_db(tmp_path / "test.db")
 
     app.dependency_overrides[get_db] = _test_db
-    app.dependency_overrides[get_thumb_dir] = lambda: thumb_dir
-    app.dependency_overrides[get_preview_dir] = lambda: preview_dir
-    app.dependency_overrides[get_video_dir] = lambda: tmp_path / "videos"
+    app.dependency_overrides[get_thumb_dir] = lambda: derived_dirs.thumbs
+    app.dependency_overrides[get_preview_dir] = lambda: derived_dirs.previews
+    app.dependency_overrides[get_video_dir] = lambda: derived_dirs.videos
     app.dependency_overrides[get_scan_manager] = lambda: scan_manager
     app.dependency_overrides[get_backup_scheduler] = lambda: backup_scheduler
 
