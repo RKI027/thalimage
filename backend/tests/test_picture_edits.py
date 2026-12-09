@@ -3,11 +3,19 @@
 import sqlite3
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from tests.test_scan_service import _scan_setup
-from thalimage.services import user_settings
-from thalimage.services.picture_edits import keep_separate, merge, possible_edit_of
+from thalimage.core.hasher import content_hash
+from thalimage.core.picture_hash import picture_hash
+from thalimage.services import scan_service, user_settings
+from thalimage.services.picture_edits import (
+    is_possible_edit_sql,
+    keep_separate,
+    merge,
+    possible_edit_of,
+)
 from thalimage.services.scan_service import run_scan
 
 
@@ -38,6 +46,41 @@ def _edited(tmp_path: Path) -> tuple[sqlite3.Connection, Path, int, Path, str, s
     _crop(img_dir / "a.png")
     run_scan(conn, source_id, thumbs)
     return conn, img_dir, source_id, thumbs, old, _key(conn, "a.png")
+
+
+def _scan_before_upgrade(
+    conn: sqlite3.Connection, source_id: int, thumbs: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scan as the app did when images were keyed by the whole-file hash."""
+    with monkeypatch.context() as m:
+        m.setattr(scan_service, "picture_hash", content_hash)
+        m.setattr(scan_service, "HASH_VERSION", 0)
+        run_scan(conn, source_id, thumbs)
+
+
+def _pending_edit_before_upgrade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[sqlite3.Connection, Path, int, Path, str]:
+    """A picture cropped in place and scanned again, still keyed by the
+    whole-file hash: the connection, folder, source, thumbs, and the key
+    the picture had before the crop."""
+    conn, img_dir, source_id, thumbs = _scan_setup(tmp_path)
+    _picture(img_dir / "a.png")
+    _scan_before_upgrade(conn, source_id, thumbs, monkeypatch)
+    old = _key(conn, "a.png")
+    _crop(img_dir / "a.png")
+    _scan_before_upgrade(conn, source_id, thumbs, monkeypatch)
+    return conn, img_dir, source_id, thumbs, old
+
+
+def _possible_edits_in_the_listing(conn: sqlite3.Connection) -> list[str]:
+    """The images the `possible_edits=true` listing filter shows."""
+    return [
+        r[0]
+        for r in conn.execute(
+            f"SELECT content_hash FROM images WHERE deleted = 0 AND {is_possible_edit_sql()}"
+        )
+    ]
 
 
 def test_a_picture_edited_in_place_is_offered_as_an_edit(tmp_path: Path) -> None:
@@ -144,6 +187,53 @@ def test_merging_an_image_with_no_possible_edit_does_nothing(tmp_path: Path) -> 
     run_scan(conn, source_id, thumbs)
 
     assert merge(conn, _key(conn, "a.png")) is None
+    conn.close()
+
+
+def test_a_pending_edit_survives_a_hash_version_bump(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, _, source_id, thumbs, old = _pending_edit_before_upgrade(tmp_path, monkeypatch)
+
+    run_scan(conn, source_id, thumbs)
+
+    new = _key(conn, "a.png")
+    edit = possible_edit_of(conn, new)
+    assert edit is not None and edit.old_hash == old
+    assert _possible_edits_in_the_listing(conn) == [new]
+    conn.close()
+
+
+def test_kept_separate_survives_a_hash_version_bump(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, _, source_id, thumbs, old = _pending_edit_before_upgrade(tmp_path, monkeypatch)
+    keep_separate(conn, _key(conn, "a.png"))
+
+    run_scan(conn, source_id, thumbs)
+
+    new = _key(conn, "a.png")
+    assert possible_edit_of(conn, new) is None
+    rows = conn.execute("SELECT old_hash, new_hash, kept_separate FROM picture_edits").fetchall()
+    assert [tuple(r) for r in rows] == [(old, new, 1)]
+    conn.close()
+
+
+def test_both_keys_of_a_pair_follow_a_hash_version_bump(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, img_dir, source_id, thumbs, _ = _pending_edit_before_upgrade(tmp_path, monkeypatch)
+    # The earlier picture comes back at another path, still keyed by the
+    # whole-file hash: the pair now names a live image as its old side.
+    _picture(img_dir / "restored.png")
+    _scan_before_upgrade(conn, source_id, thumbs, monkeypatch)
+
+    run_scan(conn, source_id, thumbs)
+
+    rows = conn.execute("SELECT old_hash, new_hash FROM picture_edits").fetchall()
+    assert [tuple(r) for r in rows] == [(_key(conn, "restored.png"), _key(conn, "a.png"))]
+    assert _key(conn, "restored.png") == picture_hash(img_dir / "restored.png")
+    assert possible_edit_of(conn, _key(conn, "a.png")) is None
     conn.close()
 
 
