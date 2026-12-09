@@ -49,6 +49,23 @@ def test_update_progress():
     assert p.added == 3
 
 
+def test_an_update_does_not_change_a_progress_already_read():
+    """The SSE stream sends a state and then decides from the same object
+    whether it is terminal; an update must not change it in between."""
+    mgr = ScanManager()
+    mgr.start(1)
+    mgr.update(1, phase="processing", current=1, total=3)
+    sent = mgr.get_progress(1)
+
+    mgr.complete(1, added=1)
+
+    assert sent is not None
+    assert sent.phase == "processing"
+    assert sent.added == 0
+    current = mgr.get_progress(1)
+    assert current is not None and current.phase == "complete"
+
+
 def test_complete_sets_phase():
     mgr = ScanManager()
     mgr.start(1)
