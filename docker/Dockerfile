@@ -21,7 +21,7 @@ RUN pnpm build
 # Stage 2: the uv binary. Its own stage rather than COPY --from=<image>:
 # Dependabot only reads FROM lines, so a stage is what keeps the pin
 # updated.
-FROM ghcr.io/astral-sh/uv:0.12.22@sha256:f513a91fc62fe7c17567eee97230dd198e43edb8a9fbecca843714a4358fe1bc AS uv
+FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv
 
 
 # Stage 3: runtime
