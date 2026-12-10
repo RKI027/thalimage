@@ -71,6 +71,21 @@ function vocabularyLabel(vocabulary: Namespace[], label: string): Namespace | un
 	return ns && ns.values.includes(valueOf(label)) ? ns : undefined;
 }
 
+/** What the label page says when it has no image to show: it is still
+ * loading the collection's labels, or the collection holds none. */
+export function labelStatus(loaded: boolean, imageCount: number): string | null {
+	if (!loaded) return 'Loading…';
+	return imageCount === 0 ? 'This collection has no images.' : null;
+}
+
+/** The labels among these tag names: the vocabulary's own values, sorted.
+ * Reading an image's tags back after a failed toggle uses this; a namespace's
+ * other tags (a star rating's `rating:3`) stay out of `ImageLabels`. */
+export function labelsAmong(vocabulary: Namespace[], names: string[]): string[] {
+	const known = new Set(vocabularyLabels(vocabulary));
+	return names.filter((name) => known.has(name)).sort();
+}
+
 /** The tags to add and remove when `label` is clicked on an image. */
 export function toggleLabel(
 	vocabulary: Namespace[],
