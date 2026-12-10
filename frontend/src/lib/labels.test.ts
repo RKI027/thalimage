@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
 	labelCounts,
+	labelStatus,
+	labelsAmong,
 	missingNamespaces,
 	nextUnlabelled,
 	toggleLabel,
@@ -116,5 +118,32 @@ describe('nextUnlabelled', () => {
 	it('does not treat an imported star rating as the rating label', () => {
 		const rated = [{ ...images[1], labels: [...images[1].labels, 'rating:3'] }];
 		expect(nextUnlabelled(RATED, rated, 0)).toBe(0);
+	});
+});
+
+describe('labelStatus', () => {
+	it('says it is loading until the labels arrive', () => {
+		expect(labelStatus(false, 0)).toBe('Loading…');
+	});
+
+	it('says the collection is empty only once they are in', () => {
+		expect(labelStatus(true, 0)).toBe('This collection has no images.');
+	});
+
+	it('says nothing while there is an image to show', () => {
+		expect(labelStatus(true, 3)).toBeNull();
+	});
+});
+
+describe('labelsAmong', () => {
+	it('keeps the vocabulary labels, sorted', () => {
+		expect(labelsAmong(VOCAB, ['overlay:anime', 'medium:pixel'])).toEqual([
+			'medium:pixel',
+			'overlay:anime'
+		]);
+	});
+
+	it('drops tags that are not vocabulary values', () => {
+		expect(labelsAmong(RATED, ['rating:3', 'favourite', 'rating:sfw'])).toEqual(['rating:sfw']);
 	});
 });

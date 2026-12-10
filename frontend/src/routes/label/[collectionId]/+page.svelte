@@ -7,6 +7,7 @@
 		createTag,
 		getCollection,
 		getCollectionLabels,
+		getImageTags,
 		listTags,
 		displayUrl,
 		removeImageTag
@@ -15,6 +16,8 @@
 	import {
 		VOCABULARY,
 		labelCounts,
+		labelStatus,
+		labelsAmong,
 		missingNamespaces,
 		nextUnlabelled,
 		toggleLabel,
@@ -31,9 +34,11 @@
 	let index = $state(0);
 	let error: string | null = $state(null);
 	let busy = $state(false);
+	let loaded = $state(false);
 	const tagIds = new Map<string, number>();
 
 	const current = $derived(images[index]);
+	const status = $derived(labelStatus(loaded, images.length));
 	const counts = $derived(labelCounts(images));
 	const missing = $derived(current ? missingNamespaces(VOCABULARY, current.labels) : []);
 	const done = $derived(images.filter((i) => missingNamespaces(VOCABULARY, i.labels).length === 0).length);
@@ -49,6 +54,7 @@
 
 	async function load(id: number) {
 		error = null;
+		loaded = false;
 		try {
 			const [c, labelled, tags] = await Promise.all([
 				getCollection(id),
@@ -58,6 +64,7 @@
 			for (const t of tags) tagIds.set(t.name, t.id);
 			collection = c;
 			images = labelled;
+			loaded = true;
 			const first = nextUnlabelled(VOCABULARY, images, images.length - 1);
 			index = first === -1 ? 0 : first;
 		} catch (e) {
@@ -68,7 +75,15 @@
 	async function tagId(name: string): Promise<number> {
 		let id = tagIds.get(name);
 		if (id === undefined) {
-			id = (await createTag(name)).id;
+			try {
+				id = (await createTag(name)).id;
+			} catch (e) {
+				// Another tab may have created it since the list was read.
+				const tags = await listTags(name).catch(() => []);
+				const existing = tags.find((t) => t.name === name);
+				if (!existing) throw e;
+				id = existing.id;
+			}
 			tagIds.set(name, id);
 		}
 		return id;
@@ -86,8 +101,21 @@
 			image.labels = [...image.labels.filter((l) => !remove.includes(l)), ...add].sort();
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
+			await resync(image);
 		} finally {
 			busy = false;
+		}
+	}
+
+	/** A toggle may have changed some tags before it failed: put the image's
+	 * labels back on what the server holds. */
+	async function resync(image: ImageLabels) {
+		try {
+			const tags = await getImageTags(image.content_hash);
+			image.labels = labelsAmong(VOCABULARY, tags.map((t) => t.name));
+		} catch {
+			// The toggle's own error is what the page shows; a failed re-read
+			// must not replace it.
 		}
 	}
 
@@ -174,8 +202,8 @@
 				<p class="hint">← → step · n next unlabelled · Esc back</p>
 			</aside>
 		</div>
-	{:else if !error}
-		<div class="status">{images.length ? 'Loading…' : 'This collection has no images.'}</div>
+	{:else if !error && status}
+		<div class="status">{status}</div>
 	{/if}
 </div>
 
