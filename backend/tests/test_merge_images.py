@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.helpers import scan_source
+from tests.helpers import derived_files, scan_source
+from thalimage.core.derived_files import DerivedDirs
 
 
 @pytest.fixture
@@ -80,6 +81,23 @@ def test_votes_move_to_the_image_kept_except_those_between_the_two(
 
     votes = db.execute("SELECT winner_hash, loser_hash FROM votes").fetchall()
     assert [tuple(v) for v in votes] == [(kept, other)]
+
+
+def test_merging_removes_the_merged_images_cached_files(
+    client: TestClient,
+    library: tuple[int, dict[str, str]],
+    derived_dirs: DerivedDirs,
+) -> None:
+    _, keys = library
+    kept, merged = keys["a.png"], keys["b.jpg"]
+    for key in (kept, merged):
+        assert client.get(f"/api/v1/images/{key}/preview").status_code == 200
+    assert derived_files(derived_dirs, merged)
+
+    _merge(client, kept, merged)
+
+    assert derived_files(derived_dirs, merged) == []
+    assert derived_files(derived_dirs, kept)
 
 
 def test_merging_several_images_at_once(

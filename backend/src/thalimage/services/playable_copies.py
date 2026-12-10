@@ -2,7 +2,7 @@
 
 import logging
 import sqlite3
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from pathlib import Path
 from typing import Optional
 
@@ -91,8 +91,3 @@ def prepare_playable_copies(
         if progress_callback:
             progress_callback(current=done)
     return errors
-
-
-def remove_playable_copies(video_dir: Path, hashes: Iterable[str]) -> None:
-    for h in hashes:
-        playable_copy_path(video_dir, h).unlink(missing_ok=True)

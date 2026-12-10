@@ -479,6 +479,8 @@ def merge_into_image(
     content_hash: ContentHash,
     body: ImagesBody,
     db: sqlite3.Connection = Depends(get_db),
+    thumb_dir: Path = Depends(get_thumb_dir),
+    preview_dir: Path = Depends(get_preview_dir),
     video_dir: Path = Depends(get_video_dir),
 ) -> ImageMerge:
     """Merge these images into this one: their files are deleted from disk
@@ -490,8 +492,9 @@ def merge_into_image(
         raise HTTPException(409, str(exc)) from exc
     if result is None:
         raise HTTPException(404, "Image not found")
+    dirs = DerivedDirs(thumbs=thumb_dir, previews=preview_dir, videos=video_dir)
     for merged in result.merged:
-        playable_copy_path(video_dir, merged).unlink(missing_ok=True)
+        remove_derived(dirs, merged)
     return ImageMerge(**_deletion(result.deletion).model_dump(), merged=result.merged)
 
 

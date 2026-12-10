@@ -1,7 +1,8 @@
-"""Seeding helpers shared by the tests.
+"""Helpers shared by the tests.
 
 Scanned data goes through the real scan (`scan_source`); `insert_image`
-writes a row directly, for tests that need exact values without files.
+writes a row directly, for tests that need exact values without files;
+`derived_files` finds the files the app cached for an image.
 """
 
 import sqlite3
@@ -10,9 +11,21 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from thalimage.core.derived_files import DerivedDirs
 from thalimage.core.video import ffmpeg_available
 
 requires_ffmpeg = pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg not available")
+
+
+def derived_files(dirs: DerivedDirs, key: str) -> list[Path]:
+    """The files cached for the image keyed `key`, where they exist: its
+    thumbnail, its previews and its playable copy."""
+    return [
+        path
+        for folder in (dirs.thumbs, dirs.previews, dirs.videos)
+        if folder is not None and folder.is_dir()
+        for path in folder.rglob(f"{key}.*")
+    ]
 
 
 def oriented_jpeg(path: Path, *, orientation: int, size: tuple[int, int] = (40, 20)) -> None:
